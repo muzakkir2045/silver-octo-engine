@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-
 from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-
 from database import Base
 
 
@@ -15,7 +13,7 @@ class Links(Base):
 
     link_id : Mapped[int] = mapped_column(Integer, primary_key=True, index= True)
     shortcode : Mapped[str] = mapped_column(String(10), unique=True, nullable=False, index=True)
-    custom_alias : Mapped[str] = mapped_column(String(100), unique=True, nullable=True )
+    custom_alias : Mapped[str | None] = mapped_column(String(100), unique=True, nullable=True )
     long_url : Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
     creation_date : Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -38,9 +36,3 @@ class Clicks(Base):
     )
     ip : Mapped[str] = mapped_column(String(20), nullable=False)
     user_agent : Mapped[str] = mapped_column(String(255), nullable = False)
-
-
-
-
-
-

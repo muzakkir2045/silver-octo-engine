@@ -1,6 +1,7 @@
 
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+from datetime import datetime
 
 """
 {    
@@ -15,9 +16,9 @@ from pydantic import BaseModel, ConfigDict
 """
 
 class UrlBase(BaseModel):
-    original_url : str
-    custom_alias : str = None
-    
+    long_url : str
+    custom_alias : str | None = Field(default=None)
+    status : str = "Active"    
     
     
 class UrlCreate(UrlBase):
@@ -26,14 +27,24 @@ class UrlCreate(UrlBase):
 class UrlResponse(UrlBase):
     model_config = ConfigDict(from_attributes = True)
 
-    id : int
-    new_url : str
-    creation_date : str
-    expiration_date : str
-    unique_visitors : int = 0
-    total_visitors : int = 0
+    link_id : int
+    shortcode : str
+    creation_date : datetime
+    expiration_date : datetime
+    status : str
 
-class UrlMapper(BaseModel):
 
-    original_url : str
-    new_url : str
+
+
+
+
+
+
+
+
+
+
+
+
+
+    
