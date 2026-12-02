@@ -33,6 +33,10 @@ class UrlResponse(UrlBase):
     expiration_date : datetime
     status : str
 
+class UrlUpdate(BaseModel):
+    custom_alias : str | None = Field(default=None)
+    status : str | None = None 
+
 
 
 

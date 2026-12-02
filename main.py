@@ -3,12 +3,17 @@ import models
 from datetime import datetime, UTC
 from typing import Annotated
 from utils import generate_short_id
-from fastapi import FastAPI, status , Header , Request, Depends
+from fastapi import FastAPI, status , HTTPException , Request, Depends
 from fastapi.responses import RedirectResponse
 from schemas import UrlCreate, UrlResponse
-from sqlalchemy import select
+from sqlalchemy import select, or_
 from sqlalchemy.orm import Session
 from database import Base, engine, get_db
+
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
 
 
 # def lifespan(_app : FastAPI):
@@ -39,12 +44,19 @@ async def home():
 @app.get("/{shortcode}")
 def get_shortcode(shortcode : str, request : Request, db : Annotated[Session, Depends(get_db)]):
     result = db.execute(
-        select(models.Links.long_url).where(models.Links.shortcode == (URL + shortcode))
-    )
+        select(models.Links.long_url).
+        where(or_(
+            models.Links.shortcode == (URL + shortcode),
+            models.Links.custom_alias == shortcode)
+    ))
     long_url = result.scalars().first()
 
     if not long_url:
-        return RedirectResponse(url="/")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Invalid shortcode"
+        )
+        
     now = datetime.now()
 
     click(request,now, shortcode , db)
@@ -54,10 +66,12 @@ def get_shortcode(shortcode : str, request : Request, db : Annotated[Session, De
 
 def click(request : Request, now , shortcode , db : Annotated[Session, Depends(get_db)]):
     result = db.execute(
-        select(models.Links.link_id).where(models.Links.shortcode == (URL + shortcode))
-    )
+        select(models.Links.link_id).where(or_(
+            models.Links.shortcode == (URL + shortcode),
+            models.Links.custom_alias == shortcode
+    )))
     link_id = result.scalars().first()
-
+    # print(link_id)
     data = models.Clicks(
         link_id = link_id,
         timestamp = now,
@@ -70,9 +84,18 @@ def click(request : Request, now , shortcode , db : Annotated[Session, Depends(g
     db.refresh(data)
 
 
-@app.get("/api/urls")
-def get_all_urls():
-    return {"Message" : "To be done"}
+@app.get("/api/urls", response_model=list[UrlResponse])
+def get_all_urls(db : Annotated[Session, Depends(get_db)]):
+
+    result = db.execute(
+        select(models.Links)
+    )
+
+    links = result.scalars().all()
+
+
+
+    return links
 
 @app.post("/api/create_url", response_model = UrlResponse)
 def get_new_url(UrlCreate : UrlCreate, db : Annotated[Session, Depends(get_db)]):
@@ -87,6 +110,19 @@ def get_new_url(UrlCreate : UrlCreate, db : Annotated[Session, Depends(get_db)])
     long_url = result.scalars().first()
     if long_url:
         return long_url
+
+    alias = UrlCreate.custom_alias
+    if alias != None:
+        result = db.execute(
+            select(models.Links.custom_alias).where(models.Links.custom_alias == alias)
+        )
+
+        custom_alias = result.scalars().first()
+        if custom_alias:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Custom alias already taken"
+            )
 
     new_link = models.Links(
         long_url = original_url,
@@ -109,9 +145,10 @@ def remove_url(id : int , db : Annotated[Session, Depends(get_db)]):
     )
     link = result.scalars().first()
     if not link:
-        return {
-            "Message" : "Invalid Id"
-        }
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Invalid link id"
+        )
 
     db.delete(link)
     db.commit()
@@ -119,3 +156,11 @@ def remove_url(id : int , db : Annotated[Session, Depends(get_db)]):
     return {
         "Message" : "Deleted"
     }
+
+@app.exception_handler(StarletteHTTPException)
+async def general_http_exception_handler(request : Request, exception : StarletteHTTPException):
+    return await http_exception_handler(request, exception)
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request : Request, exception : RequestValidationError):
+    return await request_validation_exception_handler(request, exception)
