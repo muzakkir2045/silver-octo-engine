@@ -5,7 +5,7 @@ from typing import Annotated
 from utils import generate_short_id
 from fastapi import FastAPI, status , HTTPException , Request, Depends
 from fastapi.responses import RedirectResponse
-from schemas import UrlCreate, UrlResponse
+from schemas import UrlCreate, UrlResponse, UrlUpdate
 from sqlalchemy import select, or_
 from sqlalchemy.orm import Session
 from database import Base, engine, get_db
@@ -13,7 +13,6 @@ from database import Base, engine, get_db
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
-
 
 
 # def lifespan(_app : FastAPI):
@@ -58,9 +57,7 @@ def get_shortcode(shortcode : str, request : Request, db : Annotated[Session, De
         )
         
     now = datetime.now()
-
     click(request,now, shortcode , db)
-
     return RedirectResponse(url= long_url, status_code = status.HTTP_302_FOUND)
 
 
@@ -71,7 +68,7 @@ def click(request : Request, now , shortcode , db : Annotated[Session, Depends(g
             models.Links.custom_alias == shortcode
     )))
     link_id = result.scalars().first()
-    # print(link_id)
+
     data = models.Clicks(
         link_id = link_id,
         timestamp = now,
@@ -86,15 +83,11 @@ def click(request : Request, now , shortcode , db : Annotated[Session, Depends(g
 
 @app.get("/api/urls", response_model=list[UrlResponse])
 def get_all_urls(db : Annotated[Session, Depends(get_db)]):
-
     result = db.execute(
         select(models.Links)
     )
 
     links = result.scalars().all()
-
-
-
     return links
 
 @app.post("/api/create_url", response_model = UrlResponse)
@@ -137,6 +130,43 @@ def get_new_url(UrlCreate : UrlCreate, db : Annotated[Session, Depends(get_db)])
 
     return new_link
 
+
+@app.patch("/api/update/{id}/partial", response_model=UrlResponse)
+def update_url_partial(id : int, link_data :UrlUpdate, db:Annotated[Session, Depends(get_db)]):
+    result = db.execute(
+        select(models.Links).where(models.Links.link_id == id)
+    )
+    link = result.scalars().first()
+
+    if not link:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Invalid Link id"
+        )
+
+    new_alias = link_data.custom_alias
+    if new_alias:
+        result = db.execute(
+            select(models.Links).where(models.Links.custom_alias == new_alias)
+        )
+
+        alias = result.scalars().first()
+        if alias:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Custom alias not available"
+            )
+
+    update_data = link_data.model_dump(exclude_unset=True)
+
+    for field , val in update_data.items():
+        setattr(link , field, val)
+
+    db.commit()
+    db.refresh(link)
+    return link
+
+    
 
 @app.delete("/api/delete/{id}", status_code=status.HTTP_204_NO_CONTENT)
 def remove_url(id : int , db : Annotated[Session, Depends(get_db)]):
