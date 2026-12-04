@@ -1,12 +1,9 @@
-
-
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from database import Base
-
 
 class Links(Base):
     __tablename__ = "links"
@@ -25,6 +22,10 @@ class Links(Base):
     )
 
     status : Mapped[str] = mapped_column(String(20), nullable = False)
+    clicks : Mapped[list["Clicks"]] = relationship(
+        back_populates="links",
+        cascade="all, delete-orphan"
+    )
 
 class Clicks(Base):
     __tablename__ = "clicks"
@@ -36,3 +37,7 @@ class Clicks(Base):
     )
     ip : Mapped[str] = mapped_column(String(20), nullable=False)
     user_agent : Mapped[str] = mapped_column(String(255), nullable = False)
+
+    links : Mapped[Links] = relationship(
+        back_populates="clicks"
+    )

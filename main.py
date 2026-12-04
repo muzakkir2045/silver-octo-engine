@@ -6,7 +6,7 @@ from utils import generate_short_id
 from fastapi import FastAPI, status , HTTPException , Request, Depends
 from fastapi.responses import RedirectResponse
 from schemas import UrlCreate, UrlResponse, UrlUpdate
-from sqlalchemy import select, or_
+from sqlalchemy import select, or_, func, distinct
 from sqlalchemy.orm import Session
 from database import Base, engine, get_db
 
@@ -37,14 +37,14 @@ def generate_short_url(long_url, db : Annotated[Session, Depends(get_db)]):
 @app.get("/")
 async def home():
     return {
-        "Message" : "Ok" ,
+        "Message" : "Ok" 
     }
 
 @app.get("/{shortcode}")
 def get_shortcode(shortcode : str, request : Request, db : Annotated[Session, Depends(get_db)]):
     result = db.execute(
         select(models.Links.long_url).
-        where(or_(
+        where(or_(    
             models.Links.shortcode == (URL + shortcode),
             models.Links.custom_alias == shortcode)
     ))
@@ -55,7 +55,24 @@ def get_shortcode(shortcode : str, request : Request, db : Annotated[Session, De
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Invalid shortcode"
         )
-        
+
+    result = db.execute(
+        select(models.Links.status).where(
+            or_(
+            models.Links.shortcode == (URL + shortcode),
+            models.Links.custom_alias == shortcode
+            )
+        )
+    )
+
+    link_status = result.scalars().first()
+
+    if link_status != "Active":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Link is not Active"
+        )
+    
     now = datetime.now()
     click(request,now, shortcode , db)
     return RedirectResponse(url= long_url, status_code = status.HTTP_302_FOUND)
@@ -185,6 +202,42 @@ def remove_url(id : int , db : Annotated[Session, Depends(get_db)]):
 
     return {
         "Message" : "Deleted"
+    }
+
+@app.get("/api/stats/{id}")
+def stats(id : int , db: Annotated[Session, Depends(get_db)]):
+    result = db.execute(
+        select(models.Links).where(models.Links.link_id == id)
+    )
+    link = result.scalars().first()
+    if not link:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Link not found"
+        )
+
+    result = db.execute(
+        select(func.count(models.Clicks.ip)).  # func.count used on ip column to get total clicks on a link
+        where(models.Clicks.link_id == id)
+    )
+    total = result.scalar()
+
+    result = db.execute(
+        select(func.count(distinct(models.Clicks.ip))). # distinct used on ip column to get all the unique clicks
+        where(models.Clicks.link_id == id)
+    )
+    unique = result.scalar()
+
+    result = db.execute(
+        select(
+            func.count(models.Clicks.ip)
+            .where(models.Clicks.timestamp)
+        )
+    )
+
+    return {
+        "Total Clicks" : total,
+        "Unique Clicks" : unique
     }
 
 @app.exception_handler(StarletteHTTPException)
