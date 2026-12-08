@@ -2,7 +2,7 @@
 import models
 import os
 from dotenv import load_dotenv
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated
 from fastapi import FastAPI, status , HTTPException , Request, Depends
 from fastapi.responses import RedirectResponse
@@ -40,6 +40,23 @@ async def home():
 
 @app.get("/{shortcode}", status_code=status.HTTP_302_FOUND)
 async def get_shortcode(shortcode : str, request : Request, db : Annotated[AsyncSession, Depends(get_db)]):
+    ip = request.client.host if request.client else None
+    now = datetime.now()
+    result = await db.execute(
+        select(models.Clicks.timestamp)
+        .where(models.Clicks.ip == ip)
+        .filter(models.Clicks.timestamp >= now - timedelta(seconds=60))
+        .order_by(models.Clicks.timestamp).limit(100)
+    )
+    rows = result.scalars().all()
+    c = len(rows)
+    if c == 100:
+        diff = (rows[0] + timedelta(seconds=60)) - now
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail= f"Too many requests, try again after {diff.total_seconds()} seconds"
+        )
+
     result = await db.execute(
         select(models.Links.long_url).
         where(or_(    

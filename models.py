@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Enum as SQLEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from database import Base
+from enum import Enum
 
+class status_state(str, Enum):
+    Active = "Active"
+    Disabled = "Disabled"
+    Expired = "Expired"
 
 class User(Base):
     __tablename__ = "users"
@@ -44,7 +49,7 @@ class Links(Base):
         DateTime(timezone=True),
         default= lambda : datetime.now(UTC) + timedelta(days=10)
     )
-    status : Mapped[str] = mapped_column(String(20), nullable = False)
+    status : Mapped[status_state] = mapped_column(SQLEnum(status_state), nullable=False)
 
     user : Mapped[User] = relationship(
         back_populates="links"

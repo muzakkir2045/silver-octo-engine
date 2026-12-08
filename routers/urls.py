@@ -1,12 +1,13 @@
 
 import models
+import os
+from datetime import datetime, timedelta
 from typing import Annotated
 from utils import generate_short_id
 from fastapi import status , HTTPException, Depends, APIRouter
 from schemas import UrlCreate, UrlResponse, UrlUpdate
 from sqlalchemy import func , select, distinct
 from sqlalchemy.ext.asyncio import AsyncSession
-import os
 from dotenv import load_dotenv
 from database import get_db
 from auth import CurrentUser
@@ -27,6 +28,21 @@ async def get_all_urls(current_user: CurrentUser, db : Annotated[AsyncSession, D
 
 @router.post("/create", response_model = UrlResponse, status_code=status.HTTP_201_CREATED)
 async def get_new_url(current_user: CurrentUser, UrlCreate : UrlCreate, db : Annotated[AsyncSession, Depends(get_db)]):
+    now = datetime.now()
+    result = await db.execute(
+        select(models.Links.creation_date)
+        .where(models.Links.user_id == current_user.id)
+        .filter(models.Links.creation_date >= now - timedelta(seconds=60))
+        .order_by(models.Links.creation_date).limit(20)
+    )
+    rows = result.scalars().all()
+    c = len(rows)
+    if c == 20:
+        diff = (rows[0] + timedelta(seconds=60)) - now
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail= f"Too many requests, try again after {diff.total_seconds()} seconds"
+        )
 
     original_url = UrlCreate.long_url
     if not original_url.startswith("https://"):

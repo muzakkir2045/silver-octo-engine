@@ -2,6 +2,12 @@
 
 from pydantic import BaseModel, ConfigDict, Field, EmailStr
 from datetime import datetime
+from enum import Enum
+
+class status_state(str, Enum):
+    Active = "Active"
+    Disabled = "Disabled"
+    Expired = "Expired"
 
 class UserBase(BaseModel):
     username : str = Field(min_length=1, max_length=50)
@@ -27,7 +33,7 @@ class Token(BaseModel):
 class UrlBase(BaseModel):
     long_url : str
     custom_alias : str | None = Field(default=None)
-    status : str = "Active"    
+    status : status_state = "Active"    
     
     
 class UrlCreate(UrlBase):
@@ -41,9 +47,8 @@ class UrlResponse(UrlBase):
     shortcode : str
     creation_date : datetime
     expiration_date : datetime
-    status : str
 
 class UrlUpdate(BaseModel):
     custom_alias : str | None = Field(default=None)
-    status : str | None = None 
+    status : status_state | None = None 
 
