@@ -14,15 +14,22 @@ from routers import urls, users
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from services.jobs import update_expired_links
+
 load_dotenv()
+scheduler = AsyncIOScheduler()
+scheduler.add_job(update_expired_links, 'interval', minutes = 5) # Schduler runs every 5 minutes
 
 @asynccontextmanager
 async def lifespan(_app : FastAPI):
     # Startup
+    scheduler.start()
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     yield
     # Shutdown
+    scheduler.shutdown()
     await engine.dispose()
 
 app = FastAPI(lifespan = lifespan)
@@ -30,7 +37,7 @@ app = FastAPI(lifespan = lifespan)
 app.include_router(users.router, prefix = "/api/users", tags=["users"])
 app.include_router(urls.router, prefix = "/api/urls", tags=["urls"])
 
-URL = URL = os.getenv("URL")
+URL = os.getenv("URL")
 
 @app.get("/")
 async def home():
@@ -61,8 +68,9 @@ async def get_shortcode(shortcode : str, request : Request, db : Annotated[Async
         select(models.Links.long_url).
         where(or_(    
             models.Links.shortcode == (URL + shortcode),
-            models.Links.custom_alias == shortcode)
-    ))
+            models.Links.custom_alias == shortcode),
+            models.Links.expiration_date > now)  # Added runtime expiration check 
+    )
     long_url = result.scalars().first()
 
     if not long_url:
@@ -81,7 +89,6 @@ async def get_shortcode(shortcode : str, request : Request, db : Annotated[Async
     )
 
     link_status = result.scalars().first()
-
     if link_status != "Active":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

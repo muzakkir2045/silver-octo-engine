@@ -3,7 +3,6 @@ import hashlib
 import string
 from functools import reduce
 
-
 ALPHABET = string.digits + string.ascii_uppercase + string.ascii_lowercase  # 0-9A-Za-z
 
 def encode(num: int) -> str:
@@ -17,12 +16,8 @@ def encode(num: int) -> str:
         out.append(ALPHABET[rem])
     return "".join(reversed(out))
 
-
 def generate_short_id(long_url):
     encoded = hashlib.sha256(long_url.encode())
     hex_digits = reduce(lambda x, y: str(x)+str(y), map(ord, encoded.hexdigest()[:8]))
     short_id = encode(int(hex_digits))
     return short_id
-
-
-

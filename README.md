@@ -1,14 +1,15 @@
 
 # LinkPulse API
 
-An asynchronous URL shortener and click analytics backend built with **FastAPI**, **SQLAlchemy (`asyncio`)**, **Pydantic**, and **SQLite** (`aiosqlite`), with JWT bearer authentication, sliding-window rate limiting, and click/status tracking.
+An asynchronous URL shortener and click analytics backend built with **FastAPI**, **SQLAlchemy (`asyncio`)**, **Pydantic**, and **SQLite** (`aiosqlite`), with JWT bearer authentication, sliding-window rate limiting, background expiration updates, and click/status tracking.
 
 ## Features
 
 * **User Authentication & Account Management:** Register users, issue JWT access tokens via OAuth2 password flow, fetch the current user profile, update username/email, and delete accounts.
 * **URL Shortening & Lifecycle Management:** Create short links with optional custom aliases and controlled status states (`Active`, `Disabled`, `Expired`), list a user's links, partially update alias or status, and delete links.
+* **Link Expiration & Background Cleanup:** Runs a scheduled job every 5 minutes to mark expired links as `Expired`, combined with a runtime expiration check on redirects so expired links are caught immediately.
 * **Sliding-Window Rate Limiting:** Throttles redirect requests per client IP and link creation requests per authenticated user ID using a 60-second sliding window, returning `429 Too Many Requests` with the remaining wait time in seconds.
-* **Shortcode & Alias Redirection:** Redirects requests matching either a generated shortcode URL or a custom alias (`302 Found`) when the link status is `"Active"`.
+* **Shortcode & Alias Redirection:** Redirects requests matching either a generated shortcode URL or a custom alias (`302 Found`) when active and unexpired.
 * **Click Tracking & Analytics:** Records click events (`timestamp`, client `ip`, `user-agent`, `link_id`, `user_id`) and returns total clicks, unique clicks (by IP), and a daily breakdown (`Day`, `Total Clicks`, `Unique Clicks`).
 
 ## Tech Stack
@@ -22,17 +23,24 @@ An asynchronous URL shortener and click analytics backend built with **FastAPI**
 
 ```text
 .
+├── .env
 ├── .gitignore
-├── auth.py          # Password hashing, JWT creation/verification, current user dependency
-├── config.py        # Environment settings loaded from .env
-├── database.py      # Async SQLite engine (linkpulse.db), session factory, get_db dependency
-├── main.py          # FastAPI app, lifespan table creation, router mounting, redirect & click logging
-├── models.py        # SQLAlchemy models: User, Links, Clicks
-├── schemas.py       # Pydantic request/response schemas and status_state enum
-├── utils.py         # SHA-256 + Base62 short ID generator
-└── routers/
-    ├── urls.py      # URL CRUD, creation rate limiting, and click analytics endpoints
-    └── users.py     # User registration, login token, profile, and account endpoints
+├── auth.py              # Password hashing, JWT creation/verification, current user dependency
+├── config.py            # Environment settings loaded from .env
+├── database.py          # Async SQLite engine (linkpulse.db), session factory, get_db dependency
+├── main.py              # FastAPI app, lifespan table creation & job startup, router mounting, redirect & click logging
+├── models.py            # SQLAlchemy models: User, Links, Clicks
+├── README.md
+├── requirements.txt
+├── schemas.py           # Pydantic request/response schemas and status_state enum
+├── utils.py             # SHA-256 + Base62 short ID generator
+├── routers/
+│   ├── __init__.py
+│   ├── urls.py          # URL CRUD, creation rate limiting, and click analytics endpoints
+│   └── users.py         # User registration, login token, profile, and account endpoints
+└── services/
+    ├── __init__.py
+    └── jobs.py          # Scheduled 5-minute job for updating expired links
 ```
 
 ## Configuration
@@ -43,7 +51,7 @@ Create a `.env` file in the project root:
 SECRET_KEY=secret_key
 ALGORITHM=HS256
 ACCESS_TOKEN_EXPIRE_MINUTES=30
-URL="[http://127.0.0.1:8000/](http://127.0.0.1:8000/)"
+URL="http://127.0.0.1:8000/"
 ```
 
 * `SECRET_KEY` is required (`SecretStr` in `config.py`).
@@ -54,9 +62,10 @@ URL="[http://127.0.0.1:8000/](http://127.0.0.1:8000/)"
 
 ## Running Locally
 
-Install dependencies (FastAPI, Uvicorn, SQLAlchemy, `aiosqlite`, `pydantic[email]`, `pydantic-settings`, PyJWT, `pwdlib`), then start the server:
+Install dependencies and start the server:
 
 ```bash
+pip install -r requirements.txt
 uvicorn main:app --reload
 ```
 
@@ -67,7 +76,7 @@ The app runs at `http://127.0.0.1:8000` by default (interactive API docs are ava
 ### Root & Redirects (`main.py`)
 
 * `GET /` — Health check returning `{"Message": "Ok"}`.
-* `GET /{shortcode}` — Applies per-IP sliding-window rate limiting, looks up a matching `shortcode` or `custom_alias`, and if `status == "Active"`, logs a click and returns a `302 Found` redirect to `long_url`.
+* `GET /{shortcode}` — Applies per-IP sliding-window rate limiting, looks up a matching `shortcode` or `custom_alias`, checks expiration and `"Active"` status, logs a click, and returns a `302 Found` redirect to `long_url`.
 
 ### Users (`/api/users`)
 
@@ -95,4 +104,5 @@ All `/api/urls` routes require a valid Bearer token:
 * **HTTP `302 Found` Instead of `301 Moved Permanently`:** Uses `302` temporary redirects so clients and browsers continue hitting the server for subsequent visits rather than permanently caching the destination URL. This keeps click analytics accurate and keeps link status/lifecycle behavior straightforward.
 * **OAuth2 & Modern Password Hashing (`pwdlib`):** Uses FastAPI's OAuth2 password flow with JWT tokens for stateless authentication and `pwdlib` for modern password hashing and verification.
 * **Sliding-Window Rate Limiting:** Evaluates timestamps within a rolling 60-second window per IP (for redirects) and per user ID (for URL creation), returning `429 Too Many Requests` along with the calculated retry delay in seconds when the window cap is reached.
+* **5-Minute Expiration Job + Runtime Redirect Check:** Runs the expiration cleanup job every 5 minutes instead of every second to avoid continuous database queries and unnecessary overhead, while still keeping stored link statuses updated. Checking expiration at redirect time catches expired links immediately between runs and handles cases where multiple requests arrive within the same second.
 * **Restricted Link Status Enum (`status_state`):** Constrains link status to `"Active"`, `"Disabled"`, and `"Expired"` so invalid status strings are rejected early and link availability is explicit.
