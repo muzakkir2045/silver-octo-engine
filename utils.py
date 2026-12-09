@@ -1,23 +1,37 @@
 
 import hashlib
 import string
-from functools import reduce
 
-ALPHABET = string.digits + string.ascii_uppercase + string.ascii_lowercase  # 0-9A-Za-z
+ALPHABET = string.digits + string.ascii_uppercase + string.ascii_lowercase  # 62 chars
+BASE = len(ALPHABET)
+CODE_LENGTH = 8
+MAX_VALUE = BASE**CODE_LENGTH  # 62^8 = 218,340,105,584,896
 
-def encode(num: int) -> str:
+
+def encode_fixed(num: int, length: int = CODE_LENGTH) -> str:
     if num < 0:
         raise ValueError("Base62 encodes non-negative integers")
-    if num == 0:
-        return ALPHABET[0]
-    out = []
-    while num:
-        num, rem = divmod(num, 62)
-        out.append(ALPHABET[rem])
-    return "".join(reversed(out))
+    num %= BASE**length
+    chars = []
+    for _ in range(length):
+        num, rem = divmod(num, BASE)
+        chars.append(ALPHABET[rem])
+    return "".join(reversed(chars))
 
-def generate_short_id(long_url):
-    encoded = hashlib.sha256(long_url.encode())
-    hex_digits = reduce(lambda x, y: str(x)+str(y), map(ord, encoded.hexdigest()[:8]))
-    short_id = encode(int(hex_digits))
-    return short_id
+
+def generate_short_id(long_url: str, creator_key: str = "", salt: str = "") -> str:
+    payload = f"{creator_key}::{long_url}::{salt}".encode()
+    digest_int = int.from_bytes(hashlib.sha256(payload).digest(), "big")
+    return encode_fixed(digest_int, CODE_LENGTH)
+
+allowed = {
+    "Active" : ["Disabled"],
+    "Disabled": ["Active"],
+    "Expired" : []
+}
+
+def state(change : tuple):
+    if change[1] not in allowed[change[0]]:
+        return False
+    else:
+        return True

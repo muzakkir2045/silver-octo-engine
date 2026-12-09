@@ -3,17 +3,18 @@ import models
 import os
 from datetime import datetime, timedelta
 from typing import Annotated
-from utils import generate_short_id
+from utils import generate_short_id, state
 from fastapi import status , HTTPException, Depends, APIRouter
 from schemas import UrlCreate, UrlResponse, UrlUpdate
 from sqlalchemy import func , select, distinct
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from dotenv import load_dotenv
 from database import get_db
 from auth import CurrentUser
+import secrets
 
 load_dotenv()
-
 URL = os.getenv("URL")
 
 router = APIRouter()
@@ -44,18 +45,20 @@ async def get_new_url(current_user: CurrentUser, UrlCreate : UrlCreate, db : Ann
             detail= f"Too many requests, try again after {diff.total_seconds()} seconds"
         )
 
-    original_url = UrlCreate.long_url
-    if not original_url.startswith("https://"):
-        original_url = f"https://{original_url}"
+    long_url = UrlCreate.long_url
+    if not long_url.startswith("https://"):
+        long_url = f"https://{long_url}"
 
-    result = await db.execute(
-        select(models.Links).where(models.Links.long_url == original_url)
-    )
-
-    long_url = result.scalars().first()
-    if long_url:
-        return long_url
-
+    existing_result = await db.execute(
+            select(models.Links).where(
+                models.Links.user_id == current_user.id,
+                models.Links.long_url == long_url,
+            )
+        )
+    existing = existing_result.scalars().first()
+    if existing:
+        return existing
+    
     alias = UrlCreate.custom_alias
     if alias != None:
         result = await db.execute(
@@ -68,20 +71,37 @@ async def get_new_url(current_user: CurrentUser, UrlCreate : UrlCreate, db : Ann
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Custom alias already taken"
             )
+    max_retries : int = 5
+    for attempt in range(max_retries):
+        salt = "" if attempt == 0 else secrets.token_hex(4)
+        short_id = generate_short_id(long_url=long_url, creator_key=current_user.id, salt=salt)
 
-    new_link = models.Links(
-        user_id = current_user.id,
-        long_url = original_url,
-        shortcode = await generate_short_url(original_url, db),
-        custom_alias = UrlCreate.custom_alias,
-        status = UrlCreate.status
-    )
+        new_link = models.Links(
+            user_id = current_user.id,
+            long_url = long_url,
+            shortcode = short_id,
+            custom_alias = UrlCreate.custom_alias,
+            status = UrlCreate.status
+        )
 
-    db.add(new_link)
-    await db.commit()
-    await db.refresh(new_link)
+        db.add(new_link)
+        try:
+            await db.commit()
+            await db.refresh(new_link)
+            return new_link
+        except IntegrityError:
+            await db.rollback()
+            raced_result = await db.execute(
+                select(models.Links).where(
+                    models.Links.user_id == current_user.id,
+                    models.Links.long_url == long_url,
+                )
+            )
+            raced = raced_result.scalars().first()
+            if raced:
+                return raced
 
-    return new_link
+    raise RuntimeError("Failed to generate a unique shortcode after max retries")
 
 
 @router.patch("/update/{id}/partial", response_model=UrlResponse)
@@ -120,6 +140,15 @@ async def update_url_partial(current_user: CurrentUser, id : int, link_data :Url
                 detail="Custom alias not available"
             )
 
+    new_status = link_data.status
+    if new_status:
+        change = (link.status.split(".")[0], new_status)
+        if not state(change):
+            raise HTTPException(
+                status_code=status.HTTP_406_NOT_ACCEPTABLE,
+                detail="Cannot change a link from Expired"
+            )
+
     update_data = link_data.model_dump(exclude_unset=True)
 
     for field , val in update_data.items():
@@ -127,9 +156,7 @@ async def update_url_partial(current_user: CurrentUser, id : int, link_data :Url
 
     await db.commit()
     await db.refresh(link)
-    return link
-
-    
+    return link 
 
 @router.delete("/delete/{id}", status_code=status.HTTP_204_NO_CONTENT)
 async def remove_url(current_user: CurrentUser, id : int , db : Annotated[AsyncSession, Depends(get_db)]):
@@ -197,16 +224,3 @@ async def stats(current_user : CurrentUser, id : int , db: Annotated[AsyncSessio
         "Unique Clicks" : unique,
         "data" : data
     }
-
-
-async def generate_short_url(long_url, db : Annotated[AsyncSession, Depends(get_db)]):
-    short_id = generate_short_id(long_url)
-    result = await db.execute(
-        select(models.Links).where(models.Links.shortcode == short_id)
-    )
-    shortcode = result.scalars().first()
-    while short_id == shortcode:
-        short_id = generate_short_id(long_url)
-
-    short_url = URL + short_id
-    return short_url

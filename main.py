@@ -67,7 +67,7 @@ async def get_shortcode(shortcode : str, request : Request, db : Annotated[Async
     result = await db.execute(
         select(models.Links.long_url).
         where(or_(    
-            models.Links.shortcode == (URL + shortcode),
+            models.Links.shortcode == shortcode,
             models.Links.custom_alias == shortcode),
             models.Links.expiration_date > now)  # Added runtime expiration check 
     )
@@ -82,7 +82,7 @@ async def get_shortcode(shortcode : str, request : Request, db : Annotated[Async
     result = await db.execute(
         select(models.Links.status).where(
             or_(
-            models.Links.shortcode == (URL + shortcode),
+            models.Links.shortcode == shortcode,
             models.Links.custom_alias == shortcode
             )
         )
@@ -103,14 +103,14 @@ async def get_shortcode(shortcode : str, request : Request, db : Annotated[Async
 async def click(request : Request, now , shortcode , db : Annotated[AsyncSession, Depends(get_db)]):
     result = await db.execute(
             select(models.Links.user_id).where(or_(
-                models.Links.shortcode == (URL + shortcode),
+                models.Links.shortcode == (shortcode),
                 models.Links.custom_alias == shortcode
         )))
     user_id = result.scalars().first()
 
     result = await db.execute(
         select(models.Links.link_id).where(or_(
-            models.Links.shortcode == (URL + shortcode),
+            models.Links.shortcode == (shortcode),
             models.Links.custom_alias == shortcode
     )))
     link_id = result.scalars().first()
