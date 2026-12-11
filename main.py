@@ -4,11 +4,11 @@ import os
 from dotenv import load_dotenv
 from datetime import datetime, timedelta
 from typing import Annotated
-from fastapi import FastAPI, status , HTTPException , Request, Depends
+from fastapi import FastAPI, status , HTTPException , Request, Depends, BackgroundTasks
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select, or_
 from sqlalchemy.ext.asyncio import AsyncSession
-from database import Base, engine, get_db
+from database import Base, engine, get_db, AsyncSessionLocal
 from contextlib import asynccontextmanager
 from routers import urls, users
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
@@ -38,6 +38,7 @@ app.include_router(users.router, prefix = "/api/users", tags=["users"])
 app.include_router(urls.router, prefix = "/api/urls", tags=["urls"])
 
 URL = os.getenv("URL")
+RATE_LIMIT_READ_URL_REQUESTS = os.getenv("RATE_LIMIT_READ_URL_REQUESTS")
 
 @app.get("/")
 async def home():
@@ -46,7 +47,7 @@ async def home():
     }
 
 @app.get("/{shortcode}", status_code=status.HTTP_302_FOUND)
-async def get_shortcode(shortcode : str, request : Request, db : Annotated[AsyncSession, Depends(get_db)]):
+async def get_shortcode(shortcode : str, request : Request, background_tasks : BackgroundTasks ,  db : Annotated[AsyncSession, Depends(get_db)]):
     ip = request.client.host if request.client else None
     now = datetime.now()
     result = await db.execute(
@@ -57,7 +58,7 @@ async def get_shortcode(shortcode : str, request : Request, db : Annotated[Async
     )
     rows = result.scalars().all()
     c = len(rows)
-    if c == 100:
+    if c == RATE_LIMIT_READ_URL_REQUESTS:
         diff = (rows[0] + timedelta(seconds=60)) - now
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -65,67 +66,52 @@ async def get_shortcode(shortcode : str, request : Request, db : Annotated[Async
         )
 
     result = await db.execute(
-        select(models.Links.long_url).
+        select(models.Links).
         where(or_(    
             models.Links.shortcode == shortcode,
             models.Links.custom_alias == shortcode),
             models.Links.expiration_date > now)  # Added runtime expiration check 
     )
-    long_url = result.scalars().first()
+    data = result.scalars().first()
+    long_url = data.long_url
 
     if not long_url:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Invalid shortcode"
         )
-
-    result = await db.execute(
-        select(models.Links.status).where(
-            or_(
-            models.Links.shortcode == shortcode,
-            models.Links.custom_alias == shortcode
-            )
-        )
-    )
-
-    link_status = result.scalars().first()
-    if link_status != "Active":
+    if data.status != "Active":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Link is not Active"
         )
-    
     now = datetime.now()
-    await click(request , now, shortcode , db)
+    background_tasks.add_task(click , request , now, shortcode)
     return RedirectResponse(url= long_url, status_code = status.HTTP_302_FOUND)
 
 
-async def click(request : Request, now , shortcode , db : Annotated[AsyncSession, Depends(get_db)]):
-    result = await db.execute(
-            select(models.Links.user_id).where(or_(
-                models.Links.shortcode == (shortcode),
-                models.Links.custom_alias == shortcode
-        )))
-    user_id = result.scalars().first()
+async def click(request : Request, now , shortcode):
+    async with AsyncSessionLocal() as db:
+        result = await db.execute(
+                select(models.Links).where(or_(
+                    models.Links.shortcode == (shortcode),
+                    models.Links.custom_alias == shortcode
+            )))
+        data = result.scalars().first()
+        user_id = data.user_id
+        link_id = data.link_id
 
-    result = await db.execute(
-        select(models.Links.link_id).where(or_(
-            models.Links.shortcode == (shortcode),
-            models.Links.custom_alias == shortcode
-    )))
-    link_id = result.scalars().first()
+        data = models.Clicks(
+            link_id = link_id,
+            user_id = user_id,
+            timestamp = now,
+            ip = request.client.host if request.client else None,
+            user_agent = request.headers.get("user-agent")
+        )
 
-    data = models.Clicks(
-        link_id = link_id,
-        user_id = user_id,
-        timestamp = now,
-        ip = request.client.host if request.client else None,
-        user_agent = request.headers.get("user-agent")
-    )
-
-    db.add(data)
-    await db.commit()
-    await db.refresh(data)
+        db.add(data)
+        await db.commit()
+        await db.refresh(data)
 
 
 @app.exception_handler(StarletteHTTPException)

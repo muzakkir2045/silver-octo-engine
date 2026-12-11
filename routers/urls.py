@@ -1,7 +1,7 @@
 
 import models
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, UTC, timezone
 from typing import Annotated
 from utils import generate_short_id, state
 from fastapi import status , HTTPException, Depends, APIRouter
@@ -16,7 +16,8 @@ import secrets
 
 load_dotenv()
 URL = os.getenv("URL")
-
+RATE_LIMIT_CREATE_URL_REQUESTS = os.getenv("RATE_LIMIT_CREATE_URL_REQUESTS")
+MAX_RETRIES_CREATE = os.getenv("MAX_RETRIES_CREATE")
 router = APIRouter()
 
 @router.get("/all", response_model=list[UrlResponse])
@@ -29,7 +30,7 @@ async def get_all_urls(current_user: CurrentUser, db : Annotated[AsyncSession, D
 
 @router.post("/create", response_model = UrlResponse, status_code=status.HTTP_201_CREATED)
 async def get_new_url(current_user: CurrentUser, UrlCreate : UrlCreate, db : Annotated[AsyncSession, Depends(get_db)]):
-    now = datetime.now()
+    now = datetime.now(UTC)
     result = await db.execute(
         select(models.Links.creation_date)
         .where(models.Links.user_id == current_user.id)
@@ -38,8 +39,8 @@ async def get_new_url(current_user: CurrentUser, UrlCreate : UrlCreate, db : Ann
     )
     rows = result.scalars().all()
     c = len(rows)
-    if c == 20:
-        diff = (rows[0] + timedelta(seconds=60)) - now
+    if c == RATE_LIMIT_CREATE_URL_REQUESTS:
+        diff = (rows[0] + timedelta(seconds=60)).replace(tzinfo=timezone.utc) - now
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail= f"Too many requests, try again after {diff.total_seconds()} seconds"
@@ -71,8 +72,7 @@ async def get_new_url(current_user: CurrentUser, UrlCreate : UrlCreate, db : Ann
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Custom alias already taken"
             )
-    max_retries : int = 5
-    for attempt in range(max_retries):
+    for attempt in range(MAX_RETRIES_CREATE):
         salt = "" if attempt == 0 else secrets.token_hex(4)
         short_id = generate_short_id(long_url=long_url, creator_key=current_user.id, salt=salt)
 
