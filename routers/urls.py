@@ -1,6 +1,6 @@
 
 import models
-import os
+import secrets
 from datetime import datetime, timedelta, UTC, timezone
 from typing import Annotated
 from utils import generate_short_id, state
@@ -9,15 +9,14 @@ from schemas import UrlCreate, UrlResponse, UrlUpdate
 from sqlalchemy import func , select, distinct
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from dotenv import load_dotenv
 from database import get_db
 from auth import CurrentUser
-import secrets
+from config import settings
 
-load_dotenv()
-URL = os.getenv("URL")
-RATE_LIMIT_CREATE_URL_REQUESTS = os.getenv("RATE_LIMIT_CREATE_URL_REQUESTS")
-MAX_RETRIES_CREATE = os.getenv("MAX_RETRIES_CREATE")
+URL = settings.url
+RATE_LIMIT_CREATE_URL_REQUESTS = settings.rate_limit_create_url_requests
+MAX_RETRIES_CREATE = settings.max_retries_create
+
 router = APIRouter()
 
 @router.get("/all", response_model=list[UrlResponse])

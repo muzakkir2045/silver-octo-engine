@@ -1,14 +1,13 @@
 
 import models
-import os
-from dotenv import load_dotenv
+from config import settings
 from datetime import datetime, timedelta
 from typing import Annotated
 from fastapi import FastAPI, status , HTTPException , Request, Depends, BackgroundTasks
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select, or_
 from sqlalchemy.ext.asyncio import AsyncSession
-from database import Base, engine, get_db, AsyncSessionLocal
+from database import engine, get_db, AsyncSessionLocal
 from contextlib import asynccontextmanager
 from routers import urls, users
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
@@ -17,7 +16,6 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from services.jobs import update_expired_links
 
-load_dotenv()
 scheduler = AsyncIOScheduler()
 scheduler.add_job(update_expired_links, 'interval', minutes = 5) # Schduler runs every 5 minutes
 
@@ -25,8 +23,6 @@ scheduler.add_job(update_expired_links, 'interval', minutes = 5) # Schduler runs
 async def lifespan(_app : FastAPI):
     # Startup
     scheduler.start()
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
     yield
     # Shutdown
     scheduler.shutdown()
@@ -37,8 +33,8 @@ app = FastAPI(lifespan = lifespan)
 app.include_router(users.router, prefix = "/api/users", tags=["users"])
 app.include_router(urls.router, prefix = "/api/urls", tags=["urls"])
 
-URL = os.getenv("URL")
-RATE_LIMIT_READ_URL_REQUESTS = os.getenv("RATE_LIMIT_READ_URL_REQUESTS")
+URL = settings.url
+RATE_LIMIT_READ_URL_REQUESTS = settings.rate_limit_read_url_requests
 
 @app.get("/")
 async def home():
@@ -64,7 +60,7 @@ async def get_shortcode(shortcode : str, request : Request, background_tasks : B
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail= f"Too many requests, try again after {diff.total_seconds()} seconds"
         )
-
+    
     result = await db.execute(
         select(models.Links).
         where(or_(    
@@ -73,9 +69,8 @@ async def get_shortcode(shortcode : str, request : Request, background_tasks : B
             models.Links.expiration_date > now)  # Added runtime expiration check 
     )
     data = result.scalars().first()
-    long_url = data.long_url
-
-    if not long_url:
+ 
+    if not data:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Invalid shortcode"
@@ -86,6 +81,7 @@ async def get_shortcode(shortcode : str, request : Request, background_tasks : B
             detail="Link is not Active"
         )
     now = datetime.now()
+    long_url = data.long_url
     background_tasks.add_task(click , request , now, shortcode)
     return RedirectResponse(url= long_url, status_code = status.HTTP_302_FOUND)
 

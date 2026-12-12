@@ -1,7 +1,7 @@
 
 # LinkPulse API
 
-An asynchronous URL shortener and click analytics backend built with **FastAPI**, **SQLAlchemy (`asyncio`)**, **Pydantic**, and **SQLite** (`aiosqlite`), featuring JWT bearer authentication, configurable sliding-window rate limiting, background expiration updates, status transition validation, asynchronous click logging via `BackgroundTasks`, and click analytics.
+An asynchronous URL shortener and click analytics backend built with **FastAPI**, **SQLAlchemy (`asyncio`)**, **Alembic**, **Pydantic**, and **PostgreSQL** (`asyncpg`), featuring JWT bearer authentication, configurable sliding-window rate limiting, background expiration updates, status transition validation, asynchronous click logging via `BackgroundTasks`, and click analytics.
 
 ## Features
 
@@ -16,7 +16,7 @@ An asynchronous URL shortener and click analytics backend built with **FastAPI**
 ## Tech Stack
 
 * **Framework:** FastAPI
-* **Database & ORM:** SQLite via `aiosqlite` and SQLAlchemy 2.0 async (`AsyncSession`, `DeclarativeBase`)
+* **Database, ORM & Migrations:** PostgreSQL via `asyncpg`, SQLAlchemy 2.0 async (`AsyncSession`, `DeclarativeBase`), and Alembic
 * **Validation & Settings:** Pydantic (`EmailStr`, `SecretStr`, `Enum`) and `pydantic-settings`
 * **Auth & Security:** PyJWT (`jwt`), OAuth2 (`OAuth2PasswordBearer` / `OAuth2PasswordRequestForm`), and `pwdlib`
 
@@ -26,9 +26,11 @@ An asynchronous URL shortener and click analytics backend built with **FastAPI**
 .
 ├── .env
 ├── .gitignore
+├── alembic/             # Alembic migration scripts and environment config
+├── alembic.ini          # Alembic configuration file
 ├── auth.py              # Password hashing, JWT creation/verification, current user dependency
 ├── config.py            # Environment settings loaded from .env
-├── database.py          # Async SQLite engine (linkpulse.db), session factory, get_db dependency
+├── database.py          # Async PostgreSQL engine, session factory, get_db dependency
 ├── main.py              # FastAPI app, lifespan table creation & job startup, router mounting, redirect & background click logging
 ├── models.py            # SQLAlchemy models: User, Links, Clicks
 ├── README.md
@@ -50,6 +52,7 @@ Create a `.env` file in the project root:
 
 ```env
 SECRET_KEY=secret_key
+DATABASE_URL=postgresql+asyncpg://username:password@localhost:5433/db_name
 ALGORITHM=HS256
 ACCESS_TOKEN_EXPIRE_MINUTES=30
 URL="http://127.0.0.1:8000/"
@@ -59,20 +62,21 @@ MAX_RETRIES_CREATE=5
 ```
 
 * `SECRET_KEY` is required (`SecretStr` in `config.py`).
+* `DATABASE_URL` configures the async PostgreSQL connection string (`postgresql+asyncpg://...`) used by `create_async_engine` in `database.py`.
 * `ALGORITHM` defaults to `"HS256"`.
 * `ACCESS_TOKEN_EXPIRE_MINUTES` defaults to `30`.
 * `URL` sets the base URL used for shortcodes.
 * `RATE_LIMIT_READ_URL_REQUESTS` sets the per-IP request cap within the 60-second redirect rate-limit window (default: `100`).
 * `RATE_LIMIT_CREATE_URL_REQUESTS` sets the per-user request cap within the 60-second link creation rate-limit window (default: `20`).
 * `MAX_RETRIES_CREATE` sets the maximum number of shortcode generation retry attempts on `IntegrityError` (default: `5`).
-* The SQLite database file is configured as `sqlite+aiosqlite:///./linkpulse.db` in `database.py`, and tables are created automatically on startup via `Base.metadata.create_all`.
 
 ## Running Locally
 
-Install dependencies and start the server:
+Install dependencies, run migrations if needed, and start the server:
 
 ```bash
 pip install -r requirements.txt
+alembic upgrade head
 uvicorn main:app --reload
 ```
 
@@ -109,9 +113,10 @@ All `/api/urls` routes require a valid Bearer token:
 ## Design Decisions
 
 * **Single-Query Redirect Lookup & Background Click Logging:** Consolidated redirect link lookup into a single query and moved click recording into FastAPI `BackgroundTasks` so redirect responses (`302 Found`) return without waiting on click insertion.
-* **Deterministic 8-Char Base62 IDs + Collision Retries:** Hashes `creator_key::long_url::salt` with SHA-256 and encodes it into a fixed 8-character Base62 string (`0-9A-Za-z`). On `IntegrityError`, the transaction rolls back, checks for a concurrent duplicate for the same user and URL, and retries with a random salt up to `MAX_RETRIES_CREATE` attempts.
+* **Deterministic 8-Char Base62 IDs + Collision Retries:** Hashes `creator_key::long_url::salt` with SHA-256 and encodes it into a fixed 8-character Base62 string (`0-9A-Za-z`). On `IntegrityError`, the transaction rolls back, checks for a concurrent duplicate for the same user and URL, and retries with a random salt(random text string) up to `MAX_RETRIES_CREATE` attempts.
 * **Status Transition State Machine:** Allows switching between `Active` and `Disabled`, while blocking transitions away from `Expired` with `406 Not Acceptable`.
 * **5-Minute Expiration Job + Runtime Redirect Check:** Runs the expiration cleanup job every 5 minutes instead of every second to avoid continuous database queries and unnecessary overhead, while still keeping stored link statuses updated. Checking expiration at redirect time catches expired links immediately between runs and handles cases where multiple requests arrive within the same second.
 * **HTTP `302 Found` Instead of `301 Moved Permanently`:** Uses `302` temporary redirects so clients and browsers continue hitting the server for subsequent visits rather than permanently caching the destination URL. This keeps click analytics accurate and keeps link status/lifecycle behavior straightforward.
+* **PostgreSQL + Alembic Migrations:** Migrated from SQLite to PostgreSQL (`asyncpg`) with `DATABASE_URL` driven by settings and schema changes tracked via Alembic.
 * **OAuth2 & Modern Password Hashing (`pwdlib`):** Uses FastAPI's OAuth2 password flow with JWT tokens for stateless authentication and `pwdlib` for modern password hashing and verification.
 * **Configurable Sliding-Window Rate Limiting:** Evaluates timestamps within a rolling 60-second window per IP (for redirects) and per user ID (for URL creation) using environment-configured thresholds, returning `429 Too Many Requests` along with the calculated retry delay in seconds when the window cap is reached.
